@@ -120,6 +120,7 @@
       {% if token %}
       <a class="button primary" href="{{ url_for('download', token=token, kind='roads') }}">下载新路段表 CSV</a>
       <a class="button primary" href="{{ url_for('download', token=token, kind='diseases') }}">下载病害对照表 CSV</a>
+      <a class="button primary" href="{{ url_for('warehouse_page', token=token) }}">病害分次入仓 →</a>
       {% endif %}
       <a class="button ghost" href="{{ url_for('index') }}">再处理一批</a>
     </div>
@@ -201,6 +202,18 @@
     {% if truncated_pieces %}
     <p class="muted">页面仅显示前 {{ max_display_rows }} 行，另有 {{ truncated_pieces }} 行请下载 CSV 查看。</p>
     {% endif %}
+  </section>
+  <section class="card">
+    <h2>病害分次入仓</h2>
+    <p class="muted">
+      复核后可按原病害表行号分多次把记录提交入仓：每个新段沿自身方向使用 0～1000 整数刻度，两端固定为 0 和 1000；
+      同一精确位置共用刻度、不同位置严格先后，刻度与精确位置最多相差一格；已发布刻度固定，重复提交同一来源行不再增加明细。
+    </p>
+    <div class="actions">
+      {% if token %}
+      <a class="button primary" href="{{ url_for('warehouse_page', token=token) }}">进入入仓页面 →</a>
+      {% endif %}
+    </div>
   </section>
   {% endif %}
 </main>

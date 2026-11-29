@@ -16,14 +16,16 @@ import secrets
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, abort, render_template, request, send_file
+from flask import Flask, abort, render_template, request, send_file, url_for
 
 from road_split.geometry import format_metres, format_ratio
+from road_split.models import DiseasePiece
 from road_split.pipeline import BatchResult, run_batch
+from road_split.warehouse import WarehouseStore, warehouse_csv
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_DIR = BASE_DIR / "samples"
@@ -43,6 +45,35 @@ class StoredBatch:
     diseases_csv: bytes
     road_count: int
     piece_count: int
+
+
+PIECES_FILENAME = "pieces-index.json"
+
+
+def _piece_index(result: BatchResult) -> list[dict]:
+    """Compact serialisation of disease pieces used by later warehouse rounds."""
+    return [
+        {
+            "row": piece.disease.raw.row,
+            "record_id": piece.disease.raw.record_id,
+            "original_ref": piece.disease.raw.original_ref,
+            "segment_id": piece.new_segment.segment_id,
+            "sequence": piece.sequence,
+            "start_ratio": f"{piece.start_ratio.numerator}/{piece.start_ratio.denominator}",
+            "end_ratio": f"{piece.end_ratio.numerator}/{piece.end_ratio.denominator}",
+            "same_direction": piece.same_direction,
+        }
+        for piece in result.pieces
+    ]
+
+
+def load_piece_index(directory: Path) -> dict[int, list[dict]]:
+    """Load a batch's disease pieces grouped by original disease-table row."""
+    data = json.loads((directory / PIECES_FILENAME).read_text(encoding="utf-8"))
+    grouped: dict[int, list[dict]] = {}
+    for item in data:
+        grouped.setdefault(int(item["row"]), []).append(item)
+    return grouped
 
 
 class BatchStore:
@@ -67,6 +98,10 @@ class BatchStore:
         try:
             (staging / "roads.csv").write_bytes(result.roads_csv())
             (staging / "diseases.csv").write_bytes(result.diseases_csv())
+            (staging / PIECES_FILENAME).write_text(
+                json.dumps(_piece_index(result), ensure_ascii=False),
+                encoding="utf-8",
+            )
             meta = {
                 "created": time.time(),
                 "road_count": len(result.segments),
@@ -118,16 +153,15 @@ class BatchStore:
 
     @staticmethod
     def _remove(directory: Path) -> None:
-        """Best-effort removal; another worker may be purging the same entry."""
-        for child in directory.iterdir():
-            try:
-                child.unlink(missing_ok=True)
-            except OSError:
-                return
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
+        """Best-effort removal; another worker may be purging the same entry.
+
+        The directory may also contain warehouse state (``warehouse.json`` and
+        its lock file), so the whole tree is removed rather than unlinking a
+        fixed list of export files.
+        """
+        import shutil
+
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def create_app() -> Flask:
@@ -202,6 +236,130 @@ def create_app() -> Flask:
         if kind == "diseases":
             return _csv_download(batch.diseases_csv, "diseases.csv", "病害新段对照表.csv")
         abort(404)
+
+    def _warehouse_dir(token: str) -> Path | None:
+        if not re.fullmatch(TOKEN_PATTERN, token):
+            return None
+        directory = store._root / token
+        if not (directory / "meta.json").is_file():
+            return None
+        return directory
+
+    def _rehydrate_pieces(directory: Path) -> dict[int, list[DiseasePiece]]:
+        """Rebuild lightweight DiseasePiece-like objects from the batch index."""
+        from fractions import Fraction
+
+        from road_split.models import (
+            DiseasePiece as Piece,
+            NewSegment,
+            RawDisease,
+            ResolvedDisease,
+            Road,
+        )
+        from road_split.geometry import Direction, Point
+
+        # The warehouse only needs identities, ratios and segment ids, so the
+        # geometry placeholders are never dereferenced.
+        stub_segment = NewSegment(
+            segment_id="",
+            layer="",
+            start=Point(0, 0),
+            end=Point(0, 0),
+            direction=Direction(1, 0),
+            axis_start=0,
+            axis_end=1,
+            group_id=0,
+            covering=(),
+            same_direction_covering=(),
+            reverse_covering=(),
+        )
+        stub_road = Road(0, "", "", "", Point(0, 0), Point(1, 0))
+        grouped: dict[int, list[Piece]] = {}
+        for row, items in load_piece_index(directory).items():
+            bucket: list[Piece] = []
+            for item in items:
+                raw = RawDisease(
+                    row=int(item["row"]),
+                    record_id=item["record_id"],
+                    original_ref=item["original_ref"],
+                    start_ratio=Fraction(item["start_ratio"]),
+                    end_ratio=Fraction(item["end_ratio"]),
+                )
+                piece = Piece(
+                    disease=ResolvedDisease(raw=raw, road=stub_road),
+                    sequence=int(item["sequence"]),
+                    new_segment=replace(stub_segment, segment_id=item["segment_id"]),
+                    start_ratio=Fraction(item["start_ratio"]),
+                    end_ratio=Fraction(item["end_ratio"]),
+                    same_direction=bool(item["same_direction"]),
+                )
+                bucket.append(piece)
+            grouped[row] = bucket
+        return grouped
+
+    @app.post("/warehouse/<token>/submit")
+    def warehouse_submit(token: str):
+        directory = _warehouse_dir(token)
+        if directory is None:
+            abort(410, description="该批结果不存在或已过期，请重新处理上传文件")
+        raw_text = request.form.get("rows", "")
+        row_inputs = [part for part in re.split(r"[，,；;、\s]+", raw_text) if part.strip()]
+        pieces_by_row = _rehydrate_pieces(directory)
+        warehouse = WarehouseStore(directory)
+        if not row_inputs:
+            view = warehouse.load_view(token)
+            return (
+                render_template(
+                    "warehouse.html",
+                    title="病害分次入仓",
+                    token=token,
+                    view=view,
+                    available_rows=sorted(pieces_by_row),
+                    empty_error=True,
+                ),
+                400,
+            )
+        round_result = warehouse.submit(row_inputs, pieces_by_row, time.time())
+        view = warehouse.load_view(token)
+        available_rows = sorted(pieces_by_row)
+        return render_template(
+            "warehouse.html",
+            title="病害分次入仓",
+            token=token,
+            view=view,
+            available_rows=available_rows,
+            last_result=round_result,
+        )
+
+    @app.get("/warehouse/<token>")
+    def warehouse_page(token: str):
+        directory = _warehouse_dir(token)
+        if directory is None:
+            abort(410, description="该批结果不存在或已过期，请重新处理上传文件")
+        view = WarehouseStore(directory).load_view(token)
+        pieces_by_row = _rehydrate_pieces(directory)
+        available_rows = sorted(pieces_by_row)
+        return render_template(
+            "warehouse.html",
+            title="病害分次入仓",
+            token=token,
+            view=view,
+            available_rows=available_rows,
+        )
+
+    @app.get("/warehouse/<token>/download")
+    def warehouse_download(token: str):
+        directory = _warehouse_dir(token)
+        if directory is None:
+            abort(410, description="该批结果不存在或已过期，请重新处理上传文件")
+        view = WarehouseStore(directory).load_view(token)
+        if view is None:
+            abort(404, description="仓库还没有发布任何记录")
+        return _csv_download(
+            warehouse_csv(view.state.pieces),
+            "warehouse.csv",
+            "病害入仓明细.csv",
+        )
 
     @app.get("/samples/<name>")
     def sample_file(name: str):

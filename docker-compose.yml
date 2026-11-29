@@ -6,6 +6,9 @@ services:
       - "8000:8000"
     environment:
       PORT: "8000"
+      BATCH_DIR: "/data/batches"
+    volumes:
+      - road-split-data:/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
@@ -13,3 +16,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  road-split-data:
