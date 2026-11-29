@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · 道路底表合并</title>
+  <style>
+    :root {
+      --ink: #17212b;
+      --muted: #5b6b7a;
+      --line: #d9e2ea;
+      --brand: #1f6feb;
+      --brand-dark: #1557bb;
+      --ok: #16794a;
+      --warn: #b42318;
+      --bg: #f5f7fa;
+      --card: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.6;
+    }
+    header {
+      background: linear-gradient(120deg, #12375f, #1f6feb);
+      color: #fff;
+      padding: 24px;
+    }
+    header h1 { margin: 0 0 4px; font-size: 22px; }
+    header p { margin: 0; color: #d8e6ff; font-size: 13px; }
+    main { max-width: 1180px; margin: 0 auto; padding: 22px 16px 64px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 2px rgba(16, 34, 54, .04);
+    }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    h3 { font-size: 15px; margin: 20px 0 8px; }
+    .notice { border-radius: 8px; padding: 12px 14px; font-size: 14px; margin-bottom: 16px; }
+    .notice.error { background: #fef3f2; border: 1px solid #fecdca; color: var(--warn); }
+    .notice.ok { background: #ecfdf3; border: 1px solid #abefc6; color: var(--ok); }
+    .notice.info { background: #eff8ff; border: 1px solid #b2ddff; color: #175cd3; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: #f2f6fa; font-weight: 600; white-space: nowrap; position: sticky; top: 0; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .scroll { overflow-x: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 8px; }
+    .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .stat {
+      flex: 1 1 150px;
+      background: #f8fafc;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .stat .k { color: var(--muted); font-size: 12px; }
+    .stat .v { font-size: 24px; font-weight: 700; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 6px 0 0; }
+    .button {
+      appearance: none; border: 0; border-radius: 8px;
+      padding: 10px 18px; font-size: 14px; cursor: pointer;
+      text-decoration: none; display: inline-block;
+    }
+    .button.primary { background: var(--brand); color: #fff; }
+    .button.primary:hover { background: var(--brand-dark); }
+    .button.ghost { background: #eef3f9; color: var(--ink); border: 1px solid var(--line); }
+    .muted { color: var(--muted); }
+    .tag { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line); background: #f4f7fa; }
+    .tag.warn { background: #fef3f2; border-color: #fecdca; color: var(--warn); }
+    .tag.ok { background: #ecfdf3; border-color: #abefc6; color: var(--ok); }
+    ul.issues { margin: 0; padding-left: 20px; }
+    ul.issues li { margin-bottom: 6px; }
+    code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>{{ title }}</h1>
+  <p>{% if mode == 'demo' %}使用内置示例文件运行，用于核对反向重合与跨切点换算。{% else %}本次上传的两张 CSV 按一个批次处理，结果成对生成。{% endif %}</p>
+</header>
+<main>
+  {% if result.issues %}
+  <div class="notice error">
+    <strong>本批未生成任何结果，共 {{ result.total_issue_count }} 条问题。</strong>
+    修正后请重新上传整批两张表。
+  </div>
+  <section class="card">
+    <h2>问题清单</h2>
+    <ul class="issues">
+      {% for issue in result.shown_issues %}
+      <li>
+        <span class="tag warn">{{ issue.source_label }}</span>
+        {% if issue.location %}<strong>{{ issue.location }}</strong>：{% endif %}
+        {{ issue.message }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if result.hidden_issue_count %}
+    <p class="muted">另有 {{ result.hidden_issue_count }} 条问题未显示。</p>
+    {% endif %}
+  </section>
+  {% else %}
+  <div class="notice ok">本批处理完成，两张结果表来自同一批次，可成对下载。</div>
+
+  <section class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">原路段数</div><div class="v">{{ result.roads|length }}</div></div>
+      <div class="stat"><div class="k">共线分组</div><div class="v">{{ result.groups|length }}</div></div>
+      <div class="stat"><div class="k">新路段数</div><div class="v">{{ result.segments|length }}</div></div>
+      <div class="stat"><div class="k">反向重合新段</div><div class="v">{{ result.reverse_overlap_segments|length }}</div></div>
+      <div class="stat"><div class="k">病害新段对照行</div><div class="v">{{ result.pieces|length }}</div></div>
+    </div>
+    <div class="actions">
+      {% if token %}
+      <a class="button primary" href="{{ url_for('download', token=token, kind='roads') }}">下载新路段表 CSV</a>
+      <a class="button primary" href="{{ url_for('download', token=token, kind='diseases') }}">下载病害对照表 CSV</a>
+      {% endif %}
+      <a class="button ghost" href="{{ url_for('index') }}">再处理一批</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>新路段表</h2>
+    <p class="muted">同层共线道路按端点切开，区间内覆盖关系不变；同向与反向重合都落在同一新段。新段统一取直线的规范方向，结果不随上传顺序变化。</p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>新段编号</th><th>层号</th><th>起点</th><th>终点</th>
+            <th>方向</th><th>段长(米)</th><th>覆盖原路段</th><th>同向</th><th>反向</th><th>反向重合</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for segment in preview_segments %}
+          <tr>
+            <td><code>{{ segment.segment_id }}</code></td>
+            <td>{{ segment.layer }}</td>
+            <td class="num">({{ segment.start.x }}, {{ segment.start.y }})</td>
+            <td class="num">({{ segment.end.x }}, {{ segment.end.y }})</td>
+            <td class="num">({{ segment.direction.x }}, {{ segment.direction.y }})</td>
+            <td class="num">{{ format_metres(segment.length_metres) }}</td>
+            <td>{{ segment.covering_refs }}</td>
+            <td>{{ segment.same_direction_refs or '—' }}</td>
+            <td>{{ segment.reverse_refs or '—' }}</td>
+            <td>
+              {% if segment.has_reverse_overlap %}<span class="tag warn">是</span>{% else %}<span class="muted">否</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if truncated_segments %}
+    <p class="muted">页面仅显示前 {{ max_display_rows }} 行，另有 {{ truncated_segments }} 行请下载 CSV 查看。</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>病害到新段对照</h2>
+    <p class="muted">
+      按原方向依次列出经过的新段；起止比例已换算到各新段方向。方向关系为“反向”时，起始比例大于结束比例，
+      表示病害沿原方向进入该新段的末端并向前推进。
+    </p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>记录号</th><th>原路段</th><th>原起/止比例</th>
+            <th>经过序号</th><th>新段编号</th><th>新段方向</th>
+            <th>新段方向起比例</th><th>新段方向止比例</th><th>方向关系</th><th>段内长度(米)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for piece in preview_pieces %}
+          <tr>
+            <td>{{ piece.disease.raw.record_id }}</td>
+            <td>{{ piece.disease.raw.original_ref }}</td>
+            <td class="num">{{ format_ratio(piece.disease.raw.start_ratio) }} / {{ format_ratio(piece.disease.raw.end_ratio) }}</td>
+            <td class="num">{{ piece.sequence }}</td>
+            <td><code>{{ piece.new_segment.segment_id }}</code></td>
+            <td class="num">({{ piece.new_segment.direction.x }}, {{ piece.new_segment.direction.y }})</td>
+            <td class="num">{{ format_ratio(piece.start_ratio) }}</td>
+            <td class="num">{{ format_ratio(piece.end_ratio) }}</td>
+            <td>
+              {% if piece.relation == '反向' %}<span class="tag warn">反向</span>
+              {% elif piece.relation == '点状' %}<span class="tag">点状</span>
+              {% else %}<span class="tag ok">同向</span>{% endif %}
+            </td>
+            <td class="num">{{ format_metres(piece.length_metres) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if truncated_pieces %}
+    <p class="muted">页面仅显示前 {{ max_display_rows }} 行，另有 {{ truncated_pieces }} 行请下载 CSV 查看。</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</main>
+</body>
+</html>

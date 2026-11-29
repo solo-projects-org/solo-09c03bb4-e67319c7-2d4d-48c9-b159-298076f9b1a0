@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>道路底表合并 · 病害新段对照</title>
+  <style>
+    :root {
+      --ink: #17212b;
+      --muted: #5b6b7a;
+      --line: #d9e2ea;
+      --brand: #1f6feb;
+      --brand-dark: #1557bb;
+      --ok: #16794a;
+      --warn: #b42318;
+      --bg: #f5f7fa;
+      --card: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.6;
+    }
+    header {
+      background: linear-gradient(120deg, #12375f, #1f6feb);
+      color: #fff;
+      padding: 28px 24px 22px;
+    }
+    header h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: .5px; }
+    header p { margin: 0; color: #d8e6ff; font-size: 14px; }
+    main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 2px rgba(16, 34, 54, .04);
+    }
+    h2 { font-size: 18px; margin: 0 0 14px; }
+    h3 { font-size: 15px; margin: 22px 0 10px; }
+    p.lead { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+    .field { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; background: #fbfcfe; }
+    .field label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px; }
+    .field .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    input[type=file] { width: 100%; font-size: 13px; }
+    .actions { margin-top: 18px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    button, .button {
+      appearance: none;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+    }
+    .button.primary, button.primary { background: var(--brand); color: #fff; }
+    .button.primary:hover, button.primary:hover { background: var(--brand-dark); }
+    .button.ghost { background: #eef3f9; color: var(--ink); border: 1px solid var(--line); }
+    .button.ghost:hover { background: #e3ebf5; }
+    .notice {
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 14px;
+      margin-bottom: 16px;
+    }
+    .notice.error { background: #fef3f2; border: 1px solid #fecdca; color: var(--warn); }
+    .notice.ok { background: #ecfdf3; border: 1px solid #abefc6; color: var(--ok); }
+    .notice.info { background: #eff8ff; border: 1px solid #b2ddff; color: #175cd3; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: #f2f6fa; font-weight: 600; white-space: nowrap; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .scroll { overflow-x: auto; }
+    .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .stat {
+      flex: 1 1 150px;
+      background: #f8fafc;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .stat .k { color: var(--muted); font-size: 12px; }
+    .stat .v { font-size: 24px; font-weight: 700; }
+    .muted { color: var(--muted); }
+    code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    ul.checks { margin: 8px 0 0; padding-left: 20px; font-size: 14px; color: var(--muted); }
+    ul.checks li { margin-bottom: 4px; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; padding: 0 16px 32px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>道路底表合并 · 病害新段对照</h1>
+  <p>上传道路底表与病害表，按层共线拆分无重叠新段，并把每条病害换算到所经过的新段。</p>
+</header>
+<main>
+  {% if form_error %}
+  <div class="notice error">{{ form_error }}</div>
+  {% endif %}
+
+  <section class="card">
+    <h2>上传两张 CSV</h2>
+    <p class="lead">
+      道路表列：<code>区号,段号,层号,起点x,起点y,终点x,终点y</code>；
+      病害表列：<code>记录号,原路段,起始比例,结束比例</code>，原路段写作 <code>区号/段号/层号</code>。
+      坐标单位为整数米，比例为 0～1 的沿原方向位置。
+    </p>
+    <form method="post" action="{{ url_for('process') }}" enctype="multipart/form-data">
+      <div class="grid">
+        <div class="field">
+          <label for="roads">道路底表 CSV</label>
+          <input id="roads" type="file" name="roads" accept=".csv,text/csv" required>
+          <div class="hint">同层共线道路按覆盖变化拆段，同向或反向重合都合并为一段。</div>
+        </div>
+        <div class="field">
+          <label for="diseases">病害表 CSV</label>
+          <input id="diseases" type="file" name="diseases" accept=".csv,text/csv" required>
+          <div class="hint">原路段缺失或比例越界会列出具体记录，整批不生成结果。</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit">合并并换算</button>
+        {% if sample_available %}
+        <button class="ghost" type="submit" formaction="{{ url_for('demo') }}" formnovalidate>查看反向重合示例</button>
+        {% endif %}
+      </div>
+    </form>
+    {% if sample_available %}
+    <p class="lead" style="margin-top:14px;margin-bottom:0">
+      示例可直接下载：
+      <a href="{{ url_for('sample_file', name='roads.csv') }}">示例道路表</a> ·
+      <a href="{{ url_for('sample_file', name='diseases.csv') }}">示例病害表</a>
+    </p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>处理规则</h2>
+    <ul class="checks">
+      <li>同层且共线的道路视为同一条物理直线，反向重合也共用新段。</li>
+      <li>在所有原路段端点处断开，区间内覆盖关系不变，得到互不重叠的新段。</li>
+      <li>病害按原方向依次列出经过的新段，保留原记录号，并换算为各新段方向下的起止比例。</li>
+      <li>跨切点按精确有理数裁剪，不漏算、不重复；长段按端点计算，不逐米展开。</li>
+      <li>原路段缺失、格式错误或比例超出 0～1 时指出具体病害记录，整批不出包。</li>
+    </ul>
+  </section>
+</main>
+<footer>道路底表合并工具 · 单批全有或全无 · 结果仅在本次服务进程内短期保留</footer>
+</body>
+</html>
